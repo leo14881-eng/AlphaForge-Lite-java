@@ -1,0 +1,9 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(mvn -o compile*)",
+      "Bash(curl -s *)",
+      "Bash(tasklist *)"
+    ]
+  }
+}

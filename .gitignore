@@ -1,0 +1,22 @@
+# Maven 构建产物
+target/
+
+# IDE
+.idea/
+*.iml
+.vscode/
+
+# 本地真实密钥与环境变量（绝不提交，见 .env.local 中的说明）
+.env.local
+.env
+
+# Claude Code 本地会话权限（个人专属，不共享）
+.claude/settings.local.json
+
+# OS
+.DS_Store
+Thumbs.db
+
+# 日志
+logs/
+*.log

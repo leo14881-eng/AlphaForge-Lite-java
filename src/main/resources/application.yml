@@ -1,0 +1,58 @@
+server:
+  port: 8088
+  servlet:
+    context-path: /
+
+spring:
+  application:
+    name: alphaforge-execution-service
+  datasource:
+    type: com.alibaba.druid.pool.DruidDataSource
+    driver-class-name: com.mysql.cj.jdbc.Driver
+    # 生产环境请通过环境变量注入，禁止将真实账号密码提交到仓库
+    url: jdbc:mysql://127.0.0.1:3306/alphaforge_lite?useUnicode=true&characterEncoding=utf8&useSSL=false&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true
+    username: ${DB_USERNAME:CHANGE_ME}
+    password: ${DB_PASSWORD:CHANGE_ME}
+    druid:
+      initial-size: 5
+      min-idle: 5
+      max-active: 32
+      test-while-idle: true
+      validation-query: SELECT 1
+
+mybatis-plus:
+  mapper-locations: classpath*:mapper/**/*.xml
+  configuration:
+    map-underscore-to-camel-case: true
+    log-impl: org.apache.ibatis.logging.stdout.StdOutImpl
+  global-config:
+    db-config:
+      logic-delete-field: deleted
+      logic-delete-value: 1
+      logic-not-delete-value: 0
+      id-type: auto
+
+# AlphaForge 业务自定义配置
+alphaforge:
+  # RSA 非对称加密密钥对（用于加解密用户的币安 SecretKey）
+  # 下方仅为占位示例值（非真实可用密钥），本地开发请通过环境变量 AF_RSA_PUBLIC_KEY / AF_RSA_PRIVATE_KEY 注入自行生成的密钥对，
+  # 生产环境务必通过 KMS 下发，禁止将真实密钥提交到仓库
+  crypto:
+    rsa-public-key: ${AF_RSA_PUBLIC_KEY:CHANGE_ME_BASE64_X509_PUBLIC_KEY}
+    rsa-private-key: ${AF_RSA_PRIVATE_KEY:CHANGE_ME_BASE64_PKCS8_PRIVATE_KEY}
+  # 交易摩擦手续费率（千分之一）
+  trade:
+    fee-rate: 0.001
+    # 单次建仓使用可用资金比例，默认全仓单标的进场
+    buy-ratio: 1.0
+  # 币安 REST API 基础地址（实盘模式使用，预留）
+  binance:
+    rest-base-url: https://api.binance.com
+    recv-window: 5000
+  # 实盘EXIT卖出的TWAP拆单防御（对冲策略研发层缺乏微观盘口深度的物理限制）
+  twap:
+    min-slices: 3
+    max-slices: 10
+    window-min-minutes: 5
+    window-max-minutes: 15
+    max-participation-ratio: 0.02
