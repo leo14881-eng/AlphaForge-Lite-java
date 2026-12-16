@@ -140,10 +140,19 @@ public class TwapExecutionEngine {
         try {
             BinanceOrderGateway.OrderFillResult result =
                     binanceOrderGateway.placeMarketOrder(apiKey, asset + QUOTE_ASSET, "SELL", qty, false);
-            fills.add(new Fill(result.executedQty(), result.avgPrice(referencePrice)));
+            BigDecimal executedQty = result == null || result.executedQty() == null ? BigDecimal.ZERO : result.executedQty();
+            if (executedQty.compareTo(qty) < 0) {
+                log.error("TWAP子订单未全部成交，未成交部分保留在持仓中：userId={}, asset={}, 委托={}, 成交={}",
+                        userId, asset, qty, executedQty);
+            }
+            if (executedQty.compareTo(BigDecimal.ZERO) > 0) {
+                fills.add(new Fill(executedQty, result.avgPrice(referencePrice)));
+            }
         } catch (Exception e) {
-            log.error("TWAP子订单执行失败，按信号参考价兜底记账：userId={}, asset={}, qty={}", userId, asset, qty, e);
-            fills.add(new Fill(qty, referencePrice));
+            // 子订单失败 = 这部分数量没有卖出去，绝不能按参考价"兜底记账"成已成交：
+            // 否则持仓会被清零、收益流水凭空捏造，而真实账户里的币仍然在。
+            log.error("TWAP子订单执行失败，该切片数量保留在持仓中待人工核对/重新清仓：userId={}, asset={}, qty={}",
+                    userId, asset, qty, e);
         } finally {
             if (remaining.decrementAndGet() == 0) {
                 finalizeTwapSell(userId, asset, position, fills, referencePrice, inFlightKey, context);
@@ -174,17 +183,31 @@ public class TwapExecutionEngine {
                     ? totalAmount.divide(totalQty, AMOUNT_SCALE, RoundingMode.HALF_UP)
                     : referencePrice;
 
-            var auditResult = pnlAuditor.auditAndRecord(userId, asset, position.getCreatedTime(), LocalDateTime.now(),
-                    position.getAvgPrice(), vwap, totalQty, TradeMode.REAL_PLAY,
-                    context.votingWindowsConfirmed(), context.votingWindowsTotal());
+            BigDecimal residualQty = position.getQuantity().subtract(totalQty);
+            if (residualQty.compareTo(BigDecimal.ZERO) < 0) {
+                residualQty = BigDecimal.ZERO;
+            }
 
-            position.setQuantity(BigDecimal.ZERO);
-            position.setAvgPrice(BigDecimal.ZERO);
-            position.setState(MarketState.SLEEP);
-            positionMapper.updateById(position);
+            if (totalQty.compareTo(BigDecimal.ZERO) > 0) {
+                var auditResult = pnlAuditor.auditAndRecord(userId, asset, position.getCreatedTime(), LocalDateTime.now(),
+                        position.getAvgPrice(), vwap, totalQty, TradeMode.REAL_PLAY,
+                        context.votingWindowsConfirmed(), context.votingWindowsTotal());
+                log.info("TWAP拆单成交收尾：userId={}, asset={}, 成交切片数={}, 成交数量={}, VWAP={}, netProfit={} USDT, voting_streak={}",
+                        userId, asset, fills.size(), totalQty, vwap, auditResult.getNetProfit(), context.votingStreakLabel());
+            }
 
-            log.info("TWAP拆单清仓完成：userId={}, asset={}, 切片数={}, VWAP={}, netProfit={} USDT, voting_streak={}",
-                    userId, asset, fills.size(), vwap, auditResult.getNetProfit(), context.votingStreakLabel());
+            if (residualQty.compareTo(BigDecimal.ZERO) > 0) {
+                // 有切片失败/部分成交：只扣减真实卖出的数量，剩余数量和原持仓均价保留，等待下一次 EXIT 或人工处理
+                position.setQuantity(residualQty);
+                positionMapper.updateById(position);
+                log.error("TWAP拆单清仓未完全成交，剩余持仓已保留，请人工核对：userId={}, asset={}, 剩余数量={}",
+                        userId, asset, residualQty);
+            } else {
+                position.setQuantity(BigDecimal.ZERO);
+                position.setAvgPrice(BigDecimal.ZERO);
+                position.setState(MarketState.SLEEP);
+                positionMapper.updateById(position);
+            }
         } finally {
             lock.unlock();
             inFlight.remove(inFlightKey);

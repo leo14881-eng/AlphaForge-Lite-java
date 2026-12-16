@@ -122,7 +122,14 @@ public class OrderExecutionEngine {
         ReentrantLock lock = tradeLockRegistry.resolveLock(userId, asset);
         lock.lock();
         try {
-            if (position == null || position.getQuantity().compareTo(BigDecimal.ZERO) <= 0) {
+            // 调用方传入的 position 是在拿锁之前查出来的快照：两条并发/重复的 EXIT 信号会各自拿到
+            // 同一份 quantity>0 的快照，第一条清仓后第二条若仍按快照执行，会重复卖出、重复回款。
+            // 因此拿到锁之后必须按主键重新读取最新持仓再判断。
+            if (position != null && position.getId() != null) {
+                position = positionMapper.selectById(position.getId());
+            }
+            if (position == null || position.getQuantity() == null
+                    || position.getQuantity().compareTo(BigDecimal.ZERO) <= 0) {
                 log.warn("用户当前无可平仓位，跳过卖出：userId={}, asset={}", userId, asset);
                 return;
             }
@@ -215,7 +222,8 @@ public class OrderExecutionEngine {
 
     private void buyRealPlay(Long userId, String asset, BigDecimal price, Position existing) {
         UserApiKey apiKey = requireActiveApiKey(userId);
-        BigDecimal walletBalance = binanceAccountService.getRealWalletUsdtBalance(userId);
+        // 只能动用可用余额（free），locked 部分已被挂单占用
+        BigDecimal walletBalance = binanceAccountService.getRealWalletUsdtFreeBalance(userId);
         BigDecimal buyAmount = walletBalance.multiply(tradeProperties.getBuyRatio()).setScale(AMOUNT_SCALE, RoundingMode.HALF_UP);
         if (buyAmount.compareTo(BigDecimal.ZERO) <= 0) {
             throw new BusinessException("实盘钱包可用余额不足，无法建仓：userId=" + userId + ", balance=" + walletBalance);
@@ -252,6 +260,9 @@ public class OrderExecutionEngine {
     private void upsertPosition(Long userId, String asset, TradeMode mode, BigDecimal avgPrice,
                                  BigDecimal quantity, Position existing) {
         if (existing != null) {
+            // 持仓行按 (user_id, asset, trade_mode) 复用，created_time 是卖出时 order_history.buy_time 的来源，
+            // 新一轮建仓必须重置为本轮建仓时间，否则 buy_time 会一直停留在该标的历史上第一次建仓的时间
+            existing.setCreatedTime(LocalDateTime.now());
             existing.setAvgPrice(avgPrice.setScale(AMOUNT_SCALE, RoundingMode.HALF_UP));
             existing.setQuantity(quantity.setScale(AMOUNT_SCALE, RoundingMode.HALF_UP));
             existing.setState(MarketState.RUNNING);

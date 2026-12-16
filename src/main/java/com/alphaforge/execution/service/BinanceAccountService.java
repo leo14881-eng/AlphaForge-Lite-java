@@ -62,4 +62,12 @@ public interface BinanceAccountService {
      * @return 真实钱包 USDT 余额（free + locked）
      */
     BigDecimal getRealWalletUsdtBalance(Long userId);
+
+    /**
+     * 查询币安真实现货钱包 USDT 可用余额（仅 free，不含挂单占用的 locked），用于计算建仓金额。
+     *
+     * @param userId 用户ID
+     * @return 真实钱包 USDT 可用余额
+     */
+    BigDecimal getRealWalletUsdtFreeBalance(Long userId);
 }

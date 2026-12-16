@@ -3382,3 +3382,17 @@ SignalController ──► SignalDispatchService（按 asset 广播给所有 ACT
 | 应用实际启动验证（连接MySQL、Tomcat启动） | 已验证通过 |
 
 全部代码已按 Controller -> Service -> Mapper 标准分层架构原生编写完成，无省略、无伪代码，本地编译并实际启动验证通过。请审查官验收。
+
+---
+
+## 附：2026-12-16 业务逻辑审计修复（追加章节，上文源码快照未逐一同步，以 src/ 为准）
+
+1. `TwapExecutionEngine`：子订单失败/部分成交不再"按参考价兜底记账"为已成交；收尾只对真实成交数量做收益审计，
+   未成交数量保留在持仓中（状态不变）并打 ERROR 日志待人工核对，避免持仓被清零而真实币仍在账户里。
+2. `OrderExecutionEngine.executeSell`：拿到"用户+资产"锁后按主键重新读取持仓，防止重复/并发 EXIT 信号按旧快照重复卖出、重复回款。
+3. `BinanceAccountServiceImpl` + `UserVirtualAccountMapper`：虚拟余额增减改为单条条件 UPDATE 原子执行
+   （交易锁粒度是用户+资产，同一用户不同资产会并发修改同一行余额）。
+4. 实盘建仓金额改用 USDT 可用余额（free），不再把挂单占用的 locked 算进去（新增 `getRealWalletUsdtFreeBalance`）。
+5. 复用持仓行重新建仓时重置 `created_time`，保证 `order_history.buy_time` 是本轮建仓时间。
+6. `BinanceOrderGatewayImpl`：下单数量/金额用 `toPlainString()`，避免科学计数法导致拒单。
+7. 新增 `src/test`：上述 1/2/3/5 的单元测试（Mockito，不依赖数据库）。

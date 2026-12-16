@@ -81,12 +81,13 @@ public class BinanceAccountServiceImpl implements BinanceAccountService {
         if (amount.compareTo(BigDecimal.ZERO) <= 0) {
             throw new BusinessException("扣减金额必须大于0");
         }
-        UserVirtualAccount account = getOrInitVirtualAccount(userId);
-        if (account.getUsdtBalance().compareTo(amount) < 0) {
-            throw new BusinessException("虚拟账户余额不足，当前余额：" + account.getUsdtBalance() + "，需扣减：" + amount);
+        // 先确保账户存在，再用一条带余额条件的 UPDATE 原子扣减：交易锁粒度是"用户+资产"，
+        // 同一用户不同资产的并发买入会同时修改这一行余额，读-改-写（updateById）会丢失更新、超额扣款
+        getOrInitVirtualAccount(userId);
+        int updated = userVirtualAccountMapper.deductBalanceAtomically(userId, amount);
+        if (updated != 1) {
+            throw new BusinessException("虚拟账户余额不足，当前余额：" + getVirtualUsdtBalance(userId) + "，需扣减：" + amount);
         }
-        account.setUsdtBalance(account.getUsdtBalance().subtract(amount));
-        userVirtualAccountMapper.updateById(account);
     }
 
     @Override
@@ -94,13 +95,27 @@ public class BinanceAccountServiceImpl implements BinanceAccountService {
         if (amount.compareTo(BigDecimal.ZERO) <= 0) {
             throw new BusinessException("增加金额必须大于0");
         }
-        UserVirtualAccount account = getOrInitVirtualAccount(userId);
-        account.setUsdtBalance(account.getUsdtBalance().add(amount));
-        userVirtualAccountMapper.updateById(account);
+        getOrInitVirtualAccount(userId);
+        int updated = userVirtualAccountMapper.increaseBalanceAtomically(userId, amount);
+        if (updated != 1) {
+            throw new BusinessException("虚拟账户回款失败（账户不存在）：userId=" + userId + "，金额：" + amount);
+        }
     }
 
     @Override
     public BigDecimal getRealWalletUsdtBalance(Long userId) {
+        BinanceBalance usdt = fetchRealUsdtBalance(userId);
+        return usdt == null ? BigDecimal.ZERO : usdt.free().add(usdt.locked());
+    }
+
+    @Override
+    public BigDecimal getRealWalletUsdtFreeBalance(Long userId) {
+        // 建仓只能动用可用余额（free）：locked 部分已被挂单占用，算进下单金额会导致余额不足被交易所拒单
+        BinanceBalance usdt = fetchRealUsdtBalance(userId);
+        return usdt == null ? BigDecimal.ZERO : usdt.free();
+    }
+
+    private BinanceBalance fetchRealUsdtBalance(Long userId) {
         UserApiKey apiKey = userApiKeyMapper.selectOne(
                 Wrappers.<UserApiKey>lambdaQuery()
                         .eq(UserApiKey::getUserId, userId)
@@ -129,9 +144,8 @@ public class BinanceAccountServiceImpl implements BinanceAccountService {
 
         return response.balances().stream()
                 .filter(b -> "USDT".equalsIgnoreCase(b.asset()))
-                .map(b -> b.free().add(b.locked()))
                 .findFirst()
-                .orElse(BigDecimal.ZERO);
+                .orElse(null);
     }
 
     /**

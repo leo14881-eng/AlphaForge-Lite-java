@@ -32,7 +32,9 @@ public class BinanceOrderGatewayImpl implements BinanceOrderGateway {
         String secretKey = cryptoService.decrypt(apiKey.getBinanceSecretKeyEnc());
         long timestamp = System.currentTimeMillis();
 
-        String amountParam = isQuoteOrderQty ? "quoteOrderQty=" + amount : "quantity=" + amount;
+        // BigDecimal 直接字符串拼接在小数量/高精度时可能输出科学计数法（如 1E-7），交易所会拒单，必须用普通小数形式
+        String plainAmount = amount.stripTrailingZeros().toPlainString();
+        String amountParam = isQuoteOrderQty ? "quoteOrderQty=" + plainAmount : "quantity=" + plainAmount;
         String queryString = "symbol=" + symbol + "&side=" + side + "&type=MARKET&" + amountParam
                 + "&timestamp=" + timestamp + "&recvWindow=" + binanceProperties.getRecvWindow();
         String signature = BinanceSignatureUtil.sign(queryString, secretKey);
